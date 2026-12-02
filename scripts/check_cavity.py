@@ -1,7 +1,7 @@
 """Compare a quasi 2D cavity run (problem 1, -periodic-z, Re = 100) with Ghia, Ghia & Shin (1982).
 
-    ./build3d/lbm3d lbm3d/data/cavity_q2d_re100.txt 4 -periodic-z -out=lbm3d/outputs3d
-    python3 lbm3d/scripts/check_cavity.py lbm3d/outputs3d
+    ./build/lbm3d data/cavity_q2d_re100.txt 4 -periodic-z -out=outputs3d
+    python3 scripts/check_cavity.py outputs3d
 
 Prints u / u_lid on the vertical centre line against the reference values (Table I, Re = 100).
 """

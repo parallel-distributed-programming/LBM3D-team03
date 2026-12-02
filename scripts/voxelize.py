@@ -1,8 +1,8 @@
 """Turn a triangle mesh (3MF or STL) into an lbm3d input file for channel flow (problem 2).
 
-    python3 lbm3d/scripts/voxelize.py lbm3d/models/model.3mf --info
-    python3 lbm3d/scripts/voxelize.py lbm3d/models/model.3mf --rot x-90 --size 384 160 160 --height 110 \
-            --re 300 --steps 20000 --u 0.08 -o lbm3d/data/model.txt --preview model.png
+    python3 scripts/voxelize.py models/model.3mf --info
+    python3 scripts/voxelize.py models/model.3mf --rot x-90 --size 384 160 160 --height 110 \
+            --re 300 --steps 20000 --u 0.08 -o data/model.txt --preview model.png
 
 Only numpy is needed (matplotlib for --preview). The mesh must be closed; several closed parts may overlap.
 

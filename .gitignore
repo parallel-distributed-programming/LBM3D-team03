@@ -1,4 +1,6 @@
+/build*/
 /models/
 outputs3d/*
 !outputs3d/.gitkeep
 __pycache__/
+.DS_Store

@@ -1,12 +1,16 @@
-# lbm3d：三维扩展（D3Q19）
+# GPU 3D Lattice Boltzmann Flow Past Arbitrary Shapes
 
-在原二维 D2Q9 求解器的基础上新增的三维版本，放在独立的 `lbm3d/` 目录里，原有二维代码没有改动。
+三维格子 Boltzmann（D3Q19 + TRT）流动求解器，带串行 / OpenMP / CUDA 三种后端，可以把任意封闭三角网格模型体素化后计算绕流。
+
+本项目是在开源二维求解器 [AndreaTorti-01/Lattice-Boltzmann-Method](https://github.com/AndreaTorti-01/Lattice-Boltzmann-Method)
+（D2Q9，作者 Andrea Torti、Martina Raffaelli、Marco Cioci）的基础上扩展到三维的。本仓库只包含三维部分，
+不含也不依赖原二维代码；下文“和二维版本的对应关系”一节说明了两者的异同。
 
 ![sphere](docs/sphere_re300.png)
 
 ## 和二维版本的对应关系
 
-| | 二维（原项目） | 三维（本目录） |
+| | 二维（原项目） | 三维（本仓库） |
 |---|---|---|
 | 速度模型 | D2Q9 | D3Q19 |
 | 碰撞模型 | TRT（Λ = 1/4） | TRT（Λ = 1/4），参数定义相同 |
@@ -23,22 +27,22 @@
 ## 编译
 
 ```bash
-./lbm3d/compile.sh
+./compile.sh
 ```
 
 - 找到 OpenMP 就编译并行版，找不到则是串行版（同一份代码）。
 - 找到 CUDA 编译器（`nvcc`）就自动加入 GPU 后端，运行时加 `-gpu`。`nvcc` 不在 PATH 里时先
   `export PATH=/usr/local/cuda/bin:$PATH`。
-- macOS（Apple clang + Homebrew libomp）：`./lbm3d/compile.sh -DOpenMP_ROOT=/opt/homebrew/opt/libomp`
+- macOS（Apple clang + Homebrew libomp）：`./compile.sh -DOpenMP_ROOT=/opt/homebrew/opt/libomp`
 - 双精度：加 `-DLBM3D_DOUBLE=ON`。
 
 ## 运行
 
 ```bash
-./lbm3d/run.sh cavity3d 10              # 三维方腔，输出 10 帧并画切片图
-./lbm3d/run.sh sphere 20 -threads=8     # 圆球绕流
-./lbm3d/run.sh sphere 20 -gpu           # GPU
-./build3d/lbm3d lbm3d/data/bench_cavity128.txt 0 -threads=4   # 帧数 0 = 不输出，只计时
+./run.sh cavity3d 10              # 三维方腔，输出 10 帧并画切片图
+./run.sh sphere 20 -threads=8     # 圆球绕流
+./run.sh sphere 20 -gpu           # GPU
+./build/lbm3d data/bench_cavity128.txt 0 -threads=4   # 帧数 0 = 不输出，只计时
 ```
 
 选项：`-gpu`、`-threads=<n>`、`-periodic-z`（z 向周期，准二维，用于验证）、`-no-vtk`（只打印诊断量）、`-out=<目录>`。
@@ -57,7 +61,7 @@
 障碍物文件用 `scripts/make_obstacle.py` 生成（圆球或沿 z 的圆柱），或者用 `scripts/voxelize.py`
 把三角网格模型（3MF / STL）体素化得到，见下面“任意几何”一节。
 
-输出在 `lbm3d/outputs3d/`：`frame_XXXX.vtk`（速度、密度、障碍物）、`forces.txt`（受力和 Cd/Cl/Cs）。
+输出在 `outputs3d/`：`frame_XXXX.vtk`（速度、密度、障碍物）、`forces.txt`（受力和 Cd/Cl/Cs）。
 `scripts/plotting3D.py` 画 z、y 两个中截面的速度大小；`scripts/render3D.py` 出鸟瞰视角的动画；也可以直接用 ParaView 打开 vtk。
 
 ## 任意几何：把三维模型体素化
@@ -67,10 +71,10 @@
 所以互相重叠的多个封闭零件会被正确地合并。
 
 ```bash
-python3 lbm3d/scripts/voxelize.py lbm3d/models/kun.3mf --info     # 列出零件和包围盒
-python3 lbm3d/scripts/voxelize.py lbm3d/models/kun.3mf --move 1 4.71 134.5 1.08 --rot y-90 \
+python3 scripts/voxelize.py models/kun.3mf --info     # 列出零件和包围盒
+python3 scripts/voxelize.py models/kun.3mf --move 1 4.71 134.5 1.08 --rot y-90 \
         --size 448 192 192 --height 128 --re 1000 --steps 60000 --u 0.08 \
-        -o lbm3d/data/kun.txt --preview kun_voxels.png
+        -o data/kun.txt --preview kun_voxels.png
 ```
 
 - `--rot`：依次绕各轴旋转（度）。求解器里来流沿 +x，y 向上；z 轴朝上的模型用 `x-90`。
@@ -78,7 +82,7 @@ python3 lbm3d/scripts/voxelize.py lbm3d/models/kun.3mf --move 1 4.71 134.5 1.08 
 - `--height`：模型在 y 方向占多少格；模型默认站在底面壁上、z 向居中，中心在 x = nx/4（`--xpos`、`--float` 可改）。
 - `--preview`：输出三个方向的体素深度图，跑流场之前先确认形状和朝向。
 
-模型文件放在 `lbm3d/models/`，该目录不进版本库。
+模型文件放在 `models/`，该目录不进版本库。
 
 ### 算例：人物手办绕流
 
@@ -98,8 +102,8 @@ RTX 5060 上 1826 MLUPS，时间循环约 9 分钟，显存 2.4 GB。尾迹是�
 120 帧 vtk 共约 34 GB：
 
 ```bash
-./build3d/lbm3d lbm3d/data/kun.txt 120 -gpu -out=lbm3d/outputs3d
-python3 lbm3d/scripts/render3D.py lbm3d/outputs3d --yslice 24 --zslice-from 150 --azim 40 --elev 28 \
+./build/lbm3d data/kun.txt 120 -gpu -out=outputs3d
+python3 scripts/render3D.py outputs3d --yslice 24 --zslice-from 150 --azim 40 --elev 28 \
         --px 1.6 --fps 14 -o kun_flow.gif
 ```
 
@@ -142,9 +146,9 @@ python3 lbm3d/scripts/render3D.py lbm3d/outputs3d --yslice 24 --zslice-from 150 
 复现前两项：
 
 ```bash
-./build3d/lbm3d lbm3d/data/cavity_q2d_re100.txt 4 -periodic-z -out=lbm3d/outputs3d
-python3 lbm3d/scripts/check_cavity.py lbm3d/outputs3d
-./build3d/lbm3d lbm3d/data/cylinder_re20.txt 8 -periodic-z -no-vtk
+./build/lbm3d data/cavity_q2d_re100.txt 4 -periodic-z -out=outputs3d
+python3 scripts/check_cavity.py outputs3d
+./build/lbm3d data/cylinder_re20.txt 8 -periodic-z -no-vtk
 ```
 
 ## 性能（Apple M3，4 性能核 + 4 能效核，128³ 方腔，100 步）

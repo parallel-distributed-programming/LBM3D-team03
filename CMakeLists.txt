@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.20)
 
 # 3D extension (D3Q19) of the Lattice Boltzmann solver. Stand alone project:
-#   cmake -S lbm3d -B build3d && cmake --build build3d -j
+#   cmake -S . -B build && cmake --build build -j
 project(lbm3d CXX)
 
 set(CMAKE_CXX_STANDARD 17)

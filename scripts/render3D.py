@@ -1,7 +1,7 @@
 """Bird's-eye rendering of lbm3d frames: the obstacle as a shaded solid plus two translucent slices
 of the velocity magnitude (one horizontal, one vertical), joined into an animated GIF.
 
-    python3 lbm3d/scripts/render3D.py lbm3d/outputs3d -o flow.gif [--first 40] [--every 1] [--yslice 42]
+    python3 scripts/render3D.py outputs3d -o flow.gif [--first 40] [--every 1] [--yslice 42]
             [--zslice 96] [--zslice-from 150] [--azim 35] [--elev 30] [--px 1.4] [--vmax 0.1] [--fps 12] [--still frame.png]
 
 Needs numpy, scipy, matplotlib (colour map only) and Pillow. The camera is orthographic: it looks at the

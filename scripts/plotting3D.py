@@ -1,6 +1,6 @@
 """Plot slices of the velocity magnitude for every frame written by lbm3d.
 
-    python3 lbm3d/scripts/plotting3D.py lbm3d/outputs3d [-vmax=0.15] [-gif]
+    python3 scripts/plotting3D.py outputs3d [-vmax=0.15] [-gif]
 
 For every frame_XXXX.vtk a frame_XXXX.png is written next to it, showing the mid planes
 z = nz/2 (x-y view) and y = ny/2 (x-z view). With -gif the frames are also joined into

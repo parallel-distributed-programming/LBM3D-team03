@@ -1,9 +1,9 @@
 """Generate lbm3d input files for channel flow (problem 2) around a sphere or a cylinder.
 
-    python3 lbm3d/scripts/make_obstacle.py sphere   --size 200 80 80 --center 50 40 40 --radius 10 \
-            --re 200 --steps 10000 --u 0.1 -o lbm3d/data/sphere.txt
-    python3 lbm3d/scripts/make_obstacle.py cylinder --size 440 82 2 --center 40 40 --radius 10 \
-            --re 82 --steps 40000 --u 0.1 -o lbm3d/data/cylinder_re20.txt
+    python3 scripts/make_obstacle.py sphere   --size 200 80 80 --center 50 40 40 --radius 10 \
+            --re 200 --steps 10000 --u 0.1 -o data/sphere.txt
+    python3 scripts/make_obstacle.py cylinder --size 440 82 2 --center 40 40 --radius 10 \
+            --re 82 --steps 40000 --u 0.1 -o data/cylinder_re20.txt
 
 The cylinder axis is along z. The Reynolds number is defined as in the 2D code:
 Re = (2/3 u) * ny / nu, i.e. on the channel height ny and on 2/3 of the peak inlet velocity.
