@@ -4,7 +4,7 @@ of the velocity magnitude (one horizontal, one vertical), joined into an animate
     python3 scripts/render3D.py outputs3d -o flow.gif [--first 40] [--every 1] [--yslice 42]
             [--zslice 96] [--zslice-from 150] [--azim 35] [--elev 30] [--px 1.4] [--vmax 0.1] [--fps 12] [--still frame.png]
 
-Needs numpy, scipy, matplotlib (colour map only) and Pillow. The camera is orthographic: it looks at the
+Needs numpy, scipy and Pillow; matplotlib is used for the colour map when present (turbo is built in). The camera is orthographic: it looks at the
 domain from upstream, --elev degrees above the horizon and --azim degrees to the +z side.
 The solid is found by marching the view rays through the obstacle mask once; the slices are intersected
 analytically, so a frame costs little more than reading its .vtk file.
@@ -14,11 +14,50 @@ import glob
 import os
 
 import numpy as np
-from matplotlib import colormaps
 from PIL import Image, ImageDraw
 from scipy.ndimage import gaussian_filter
 
 from vtkio import read_frame
+
+
+# the turbo colour map (Google, Apache 2.0) sampled at 17 points; linear interpolation matches matplotlib's
+# 256 entry table to within its own quantisation, so the renderer does not need matplotlib
+TURBO = np.array([
+    [0.1900, 0.0718, 0.2322],
+    [0.2511, 0.2524, 0.6337],
+    [0.2763, 0.4212, 0.8912],
+    [0.2586, 0.5796, 0.9988],
+    [0.1584, 0.7355, 0.9231],
+    [0.0927, 0.8655, 0.7623],
+    [0.1966, 0.9490, 0.5947],
+    [0.4278, 0.9942, 0.3857],
+    [0.6436, 0.9900, 0.2336],
+    [0.8047, 0.9245, 0.2046],
+    [0.9330, 0.8124, 0.2267],
+    [0.9931, 0.6741, 0.2035],
+    [0.9836, 0.4929, 0.1285],
+    [0.9211, 0.3149, 0.0548],
+    [0.8161, 0.1846, 0.0181],
+    [0.6645, 0.0844, 0.0042],
+    [0.4796, 0.0158, 0.0106]])
+
+
+def turbo(x):
+    """x in [0, 1] -> rgb in [0, 1], shape x.shape + (3,)."""
+    k = np.linspace(0, 1, len(TURBO))
+    x = np.clip(x, 0, 1)
+    return np.stack([np.interp(x, k, TURBO[:, i]) for i in range(3)], -1)
+
+
+def colour_map(name):
+    try:
+        from matplotlib import colormaps
+        cmap = colormaps[name]
+        return lambda x: cmap(x)[..., :3]
+    except ImportError:
+        if name != "turbo":
+            raise SystemExit(f"colour map {name} needs matplotlib; only turbo is built in")
+        return turbo
 
 
 class Scene:
@@ -92,7 +131,7 @@ class Scene:
             vis[vis] = ~obstacle[pv[:, 2], pv[:, 1], pv[:, 0]]
             self.planes.append((t, p, vis))
         self.planes.sort(key=lambda pl: -np.nanmean(np.where(pl[2], pl[0], np.nan)))  # far one first
-        self.cmap, self.vmax, self.alpha = colormaps[a.cmap], a.vmax, a.alpha
+        self.cmap, self.vmax, self.alpha = colour_map(a.cmap), a.vmax, a.alpha
 
     def render(self, mag, label):
         img = self.opaque.copy()
@@ -104,7 +143,7 @@ class Scene:
             t, p, vis = self.planes[i]
             m = vis & mask
             pv = p[m]
-            rgb = self.cmap(np.clip(mag[pv[:, 2], pv[:, 1], pv[:, 0]] / self.vmax, 0, 1))[:, :3]
+            rgb = self.cmap(np.clip(mag[pv[:, 2], pv[:, 1], pv[:, 0]] / self.vmax, 0, 1))
             img[m] = (1 - self.alpha) * img[m] + self.alpha * rgb
         out = Image.fromarray((np.clip(img, 0, 1) * 255).astype(np.uint8))
         ImageDraw.Draw(out).text((10, 8), label, fill=(20, 20, 20))

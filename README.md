@@ -193,8 +193,54 @@ GPU 与 CPU 的结果对比（圆球绕流，8000 步，5 帧）：速度最大�
 来自 GPU 上的融合乘加），Cd 一致到 5 位有效数字。两项验证加 `-gpu` 后数值不变：方腔最大偏差 0.00491 u_lid，
 圆柱 Cd = 5.619、Cl = 0.0115。
 
+### Miyabi-G：NVIDIA GH200（东京大学 Miyabi 超算）
+
+一个 Miyabi-G 节点是一块 GH200：Grace CPU（72 个 Arm Neoverse-V2 核）+ Hopper GPU（97871 MiB）。
+登录节点没有 GPU，只用来编译；计算都通过 PBS 作业提交到计算节点（课程队列 `lecture-g`，每个作业最长 15 分钟）。
+编译器是默认模块里的 NVIDIA HPC SDK 25.9（nvc++）和 CUDA 13.0，代码没有任何修改，只指定了 GPU 架构：
+
+```bash
+./compile.sh -DCMAKE_CUDA_ARCHITECTURES=90
+cmake -S . -B build_gcc -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=g++ -DLBM3D_CUDA=OFF && cmake --build build_gcc -j
+cd miyabi
+qsub bench_g.sh       # GPU 基准、GPU 上的两项验证、Grace CPU 扩展性（nvc++ 和 g++ 两个版本）
+qsub kun_g.sh         # 手办算例，120 帧
+qsub render_kun.sh    # 等 kun_g.sh 结束后再提交：渲染 GIF（python/3.11.15 模块，不需要 matplotlib）
+```
+
+两项验证在 GH200 上的结果与其他机器相同（方腔最大偏差 0.00491 u_lid，圆柱 Cd = 5.619、Cl = 0.0115）。
+
+GPU（单精度，方腔）：
+
+| 网格 | 步数 | 显存 | GH200 MLUPS | RTX 5060 Laptop MLUPS |
+|---|---|---|---|---|
+| 128³ | 5000 | 0.3 GB | 5962 | 1587 |
+| 256³ | 1000 | 2.4 GB | 7905 | 1818 |
+| 512³（1.34 亿格点） | 200 | 19.5 GB | 9063 | 放不下 |
+
+Grace CPU，256³ 方腔，50 步，`OMP_PLACES=cores OMP_PROC_BIND=close`：
+
+| 线程数 | nvc++ MLUPS | 加速比 | 效率 | g++ 11.4 MLUPS |
+|---|---|---|---|---|
+| 1 | 22.7 | 1.0 | 100% | 12.5 |
+| 8 | 178 | 7.9 | 98% | 98 |
+| 32 | 677 | 29.9 | 93% | 379 |
+| 64 | 1187 | 52.4 | 82% | 719 |
+| 72 | 1275 | 56.3 | 78% | 797 |
+
+![miyabi cpu](docs/miyabi_cpu_scaling.png)
+![miyabi gpu](docs/miyabi_gpu.png)
+
+- Grace 的内存带宽远高于桌面 / 笔记本 CPU，所以到 32 线程仍接近线性；8 核的 Ryzen 在 8 线程就到了带宽上限。
+- 同一份代码，nvc++ 编出的 CPU 版本比 g++ 11.4 快 1.6–1.8 倍。
+- 256³ 上 GH200 是 72 核 Grace 的 6.2 倍、RTX 5060 Laptop 的 4.3 倍。按每次更新约 153 字节估算，9063 MLUPS 约为 1.4 TB/s，
+  只有 GH200 显存带宽的三分之一左右，说明 kernel 在这块卡上还没有达到带宽上限（block 尺寸等还没调）。
+- 手办算例（448×192×192，Re = 1000，6 万步）：时间循环 119.0 s（8213 MLUPS），RTX 5060 上是 535.3 s，快 4.5 倍。
+  阻力系数与 RTX 5060 的结果一致到 5 位有效数字（第 60000 步 Cd = 3.71397；3 万步之后平均 3.6965）。
+
 ## 尚未验证 / 局限
 
 - 三维方腔和圆球绕流没有和文献的三维基准数据定量对比。
 - 显存 / 内存：单精度约 170 字节/格点（256³ 约 2.9 GB）。
+- GH200 上只用到约三分之一的显存带宽，CUDA block 尺寸（32×4×4）没有针对它调优。
 - 障碍物是阶梯近似；高雷诺数或速度大于约 0.1–0.2 时会发散，程序会报错退出。

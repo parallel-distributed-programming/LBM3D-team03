@@ -4,3 +4,7 @@ outputs3d/*
 !outputs3d/.gitkeep
 __pycache__/
 .DS_Store
+/miyabi/kun_out/
+/miyabi/out_q2d/
+/miyabi/*.o[0-9]*
+/miyabi/kun_*_miyabi.*
