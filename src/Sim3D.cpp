@@ -73,6 +73,7 @@ Sim loadSim(const Options &opt)
         const long long base = (sim.N + 15) / 16 * 16;
         p.stride = base + ((want - base % modulus) + modulus) % modulus;
     }
+    setOffsets(p);
 
     // simulation parameters, same definitions as the 2D code
     sim.nu = uIn * p.ny / sim.reynolds;

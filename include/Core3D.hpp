@@ -46,7 +46,27 @@ struct Params
     real omP;      // TRT relaxation rate of the symmetric part
     real omM;      // TRT relaxation rate of the anti-symmetric part
     real rhoOut;   // density imposed at the outlet (problem 2)
+    // index offset of the source cell of direction i in the bulk, cx + nx * (cy + ny * cz);
+    // filled once on the host (setOffsets) instead of being recomputed per cell and direction
+    long long off[19];
 };
+
+// Build switches for measurements only (they give wrong physics):
+//   LBM3D_BASELINE          the code before the two optimisations: offsets recomputed per cell,
+//                           no row fast path in the CPU back end
+//   LBM3D_ABLATE_COLLISION  no collision: the gathered populations are stored as they are
+//   LBM3D_ABLATE_STREAMING  no gather from the neighbours: the collision runs on values made
+//                           from this cell's own population 0
+// The last two give the cost of each half of the fused step by difference (see README).
+
+inline void setOffsets(Params &p)
+{
+    const int cx[19] = {0, 1, -1, 0, 0, 0, 0, 1, -1, 1, -1, 1, -1, 1, -1, 0, 0, 0, 0};
+    const int cy[19] = {0, 0, 0, 1, -1, 0, 0, 1, -1, -1, 1, 0, 0, 0, 0, 1, -1, 1, -1};
+    const int cz[19] = {0, 0, 0, 0, 0, 1, -1, 0, 0, 0, 0, 1, -1, -1, 1, 1, -1, -1, 1};
+    for (int i = 0; i < 19; ++i)
+        p.off[i] = cx[i] + static_cast<long long>(p.nx) * (cy[i] + static_cast<long long>(p.ny) * cz[i]);
+}
 
 // Memory layout: structure of arrays, f[i * stride + cell], cell = x + nx * (y + ny * z).
 // stride is the number of cells plus some padding. Without it, on lattices whose cell count
@@ -63,6 +83,99 @@ struct Params
 //   1..6   axis directions      (weight 1/18)
 //   7..18  face diagonals       (weight 1/36)
 
+/// Bulk streaming: pull the 19 populations of a cell whose neighbours are all fluid.
+LBM_HD inline void gatherBulk(const Params &p, const long long idx, const real *f, real *fin)
+{
+    fin[0] = f[idx];
+#if defined(LBM3D_ABLATE_STREAMING)
+    (void)p;
+    for (int i = 1; i < Q; ++i)
+        fin[i] = fin[0] * (real(1.0) + real(1e-3) * i);
+#elif defined(LBM3D_BASELINE)
+    const long long N = p.stride;
+    const int cx[Q] = {0, 1, -1, 0, 0, 0, 0, 1, -1, 1, -1, 1, -1, 1, -1, 0, 0, 0, 0};
+    const int cy[Q] = {0, 0, 0, 1, -1, 0, 0, 1, -1, -1, 1, 0, 0, 0, 0, 1, -1, 1, -1};
+    const int cz[Q] = {0, 0, 0, 0, 0, 1, -1, 0, 0, 0, 0, 1, -1, -1, 1, 1, -1, -1, 1};
+    for (int i = 1; i < Q; ++i)
+    {
+        const long long off = cx[i] + (long long)p.nx * (cy[i] + (long long)p.ny * cz[i]);
+        fin[i] = f[i * N + idx - off];
+    }
+#else
+    const long long N = p.stride;
+    for (int i = 1; i < Q; ++i)
+        fin[i] = f[i * N + idx - p.off[i]];
+#endif
+}
+
+/// Moments, macroscopic output and TRT collision of one cell, from its gathered populations.
+LBM_HD inline void collideStore(const Params &p, const long long idx, const real *fin, real *fn, real *rho, real *ux,
+                                real *uy, real *uz, const bool writeMacro)
+{
+    const int cx[Q] = {0, 1, -1, 0, 0, 0, 0, 1, -1, 1, -1, 1, -1, 1, -1, 0, 0, 0, 0};
+    const int cy[Q] = {0, 0, 0, 1, -1, 0, 0, 1, -1, -1, 1, 0, 0, 0, 0, 1, -1, 1, -1};
+    const int cz[Q] = {0, 0, 0, 0, 0, 1, -1, 0, 0, 0, 0, 1, -1, -1, 1, 1, -1, -1, 1};
+    const real w0 = real(1.0 / 3.0);
+    const real w1 = real(1.0 / 18.0);
+    const real w2 = real(1.0 / 36.0);
+    const long long N = p.stride;
+
+    real dr = fin[0]; // density deviation, rho - 1
+    real jx = 0, jy = 0, jz = 0;
+    for (int i = 1; i < Q; ++i)
+    {
+        dr += fin[i];
+        jx += fin[i] * cx[i];
+        jy += fin[i] * cy[i];
+        jz += fin[i] * cz[i];
+    }
+    const real r = real(1.0) + dr;
+    const real inv = real(1.0) / r;
+    const real vx = jx * inv, vy = jy * inv, vz = jz * inv;
+
+    if (writeMacro)
+    {
+        rho[idx] = r;
+        ux[idx] = vx;
+        uy[idx] = vy;
+        uz[idx] = vz;
+    }
+
+#ifdef LBM3D_ABLATE_COLLISION
+    (void)w0;
+    (void)w1;
+    (void)w2;
+    for (int i = 0; i < Q; ++i)
+        fn[i * N + idx] = fin[i];
+#else
+    // equilibrium deviation: feq_i - w_i = w_i * (dr + rho * (3 cu + 4.5 cu^2 - 1.5 u^2))
+    const real usq = real(-1.5) * (vx * vx + vy * vy + vz * vz);
+    fn[idx] = fin[0] - p.omP * (fin[0] - w0 * (dr + r * usq));
+    for (int i = 1; i < Q; i += 2)
+    {
+        const real wi = (i < 7) ? w1 : w2;
+        const real cu = cx[i] * vx + cy[i] * vy + cz[i] * vz;
+        const real feqP = wi * (dr + r * (usq + real(4.5) * cu * cu)); // symmetric part of the equilibrium
+        const real feqM = wi * r * real(3.0) * cu;                     // anti-symmetric part
+        const real fP = real(0.5) * (fin[i] + fin[i + 1]);
+        const real fM = real(0.5) * (fin[i] - fin[i + 1]);
+        const real dP = p.omP * (fP - feqP);
+        const real dM = p.omM * (fM - feqM);
+        fn[i * N + idx] = fin[i] - dP - dM;
+        fn[(i + 1) * N + idx] = fin[i + 1] - dP + dM;
+    }
+#endif
+}
+
+/// Fast path for a cell known to be CELL_BULK (no type test, no boundary branches).
+LBM_HD inline void updateBulk(const Params &p, const long long idx, const real *f, real *fn, real *rho, real *ux,
+                              real *uy, real *uz, const bool writeMacro)
+{
+    real fin[Q];
+    gatherBulk(p, idx, f, fin);
+    collideStore(p, idx, fin, fn, rho, ux, uy, uz, writeMacro);
+}
+
 /// One fused "pull" step for one cell: gather the incoming populations from the neighbours
 /// (streaming + boundary conditions), compute the moments, collide (TRT) and store the
 /// post-collision populations into fn.
@@ -77,7 +190,6 @@ LBM_HD inline void updateCell(const Params &p, const real uNow, const int x, con
     const int cx[Q] = {0, 1, -1, 0, 0, 0, 0, 1, -1, 1, -1, 1, -1, 1, -1, 0, 0, 0, 0};
     const int cy[Q] = {0, 0, 0, 1, -1, 0, 0, 1, -1, -1, 1, 0, 0, 0, 0, 1, -1, 1, -1};
     const int cz[Q] = {0, 0, 0, 0, 0, 1, -1, 0, 0, 0, 0, 1, -1, -1, 1, 1, -1, -1, 1};
-    const real w0 = real(1.0 / 3.0);
     const real w1 = real(1.0 / 18.0);
     const real w2 = real(1.0 / 36.0);
 
@@ -100,18 +212,14 @@ LBM_HD inline void updateCell(const Params &p, const real uNow, const int x, con
 
     // ---------------------------------------------------------------- streaming (pull)
     real fin[Q];
-    fin[0] = f[idx];
 
     if (t == CELL_BULK)
     {
-        for (int i = 1; i < Q; ++i)
-        {
-            const long long off = cx[i] + (long long)nx * (cy[i] + (long long)ny * cz[i]);
-            fin[i] = f[i * N + idx - off];
-        }
+        gatherBulk(p, idx, f, fin);
     }
     else
     {
+        fin[0] = f[idx];
         bool haveLocalU = false;
         real lux = 0, luy = 0, luz = 0;
 
@@ -201,45 +309,7 @@ LBM_HD inline void updateCell(const Params &p, const real uNow, const int x, con
         }
     }
 
-    // ---------------------------------------------------------------- moments
-    real dr = fin[0]; // density deviation, rho - 1
-    real jx = 0, jy = 0, jz = 0;
-    for (int i = 1; i < Q; ++i)
-    {
-        dr += fin[i];
-        jx += fin[i] * cx[i];
-        jy += fin[i] * cy[i];
-        jz += fin[i] * cz[i];
-    }
-    const real r = real(1.0) + dr;
-    const real inv = real(1.0) / r;
-    const real vx = jx * inv, vy = jy * inv, vz = jz * inv;
-
-    if (writeMacro)
-    {
-        rho[idx] = r;
-        ux[idx] = vx;
-        uy[idx] = vy;
-        uz[idx] = vz;
-    }
-
-    // ---------------------------------------------------------------- TRT collision
-    // equilibrium deviation: feq_i - w_i = w_i * (dr + rho * (3 cu + 4.5 cu^2 - 1.5 u^2))
-    const real usq = real(-1.5) * (vx * vx + vy * vy + vz * vz);
-    fn[idx] = fin[0] - p.omP * (fin[0] - w0 * (dr + r * usq));
-    for (int i = 1; i < Q; i += 2)
-    {
-        const real wi = (i < 7) ? w1 : w2;
-        const real cu = cx[i] * vx + cy[i] * vy + cz[i] * vz;
-        const real feqP = wi * (dr + r * (usq + real(4.5) * cu * cu)); // symmetric part of the equilibrium
-        const real feqM = wi * r * real(3.0) * cu;                     // anti-symmetric part
-        const real fP = real(0.5) * (fin[i] + fin[i + 1]);
-        const real fM = real(0.5) * (fin[i] - fin[i + 1]);
-        const real dP = p.omP * (fP - feqP);
-        const real dM = p.omM * (fM - feqM);
-        fn[i * N + idx] = fin[i] - dP - dM;
-        fn[(i + 1) * N + idx] = fin[i + 1] - dP + dM;
-    }
+    collideStore(p, idx, fin, fn, rho, ux, uy, uz, writeMacro);
 }
 
 } // namespace lbm3d

@@ -238,6 +238,43 @@ Grace CPU，256³ 方腔，50 步，`OMP_PLACES=cores OMP_PROC_BIND=close`：
 - 手办算例（448×192×192，Re = 1000，6 万步）：时间循环 119.0 s（8213 MLUPS），RTX 5060 上是 535.3 s，快 4.5 倍。
   阻力系数与 RTX 5060 的结果一致到 5 位有效数字（第 60000 步 Cd = 3.71397；3 万步之后平均 3.6965）。
 
+#### 瓶颈消融和两项优化（Miyabi-G）
+
+`Core3D.hpp` 里有三个只用于测量的编译开关（物理结果是错的）：`LBM3D_BASELINE`（优化前的代码）、
+`LBM3D_ABLATE_COLLISION`（去掉碰撞，直接存迁移得到的值）、`LBM3D_ABLATE_STREAMING`（不从邻居取值，碰撞用本格点自己的值）。
+同一份源码编四个版本，然后用 `miyabi/final_g.sh` 在同一个节点上测（`miyabi/opt_g.sh`、`sweep_g.sh` 是较早的单项测量）：
+
+```bash
+for v in opt: base:-DLBM3D_BASELINE nocoll:"-DLBM3D_BASELINE -DLBM3D_ABLATE_COLLISION" \
+         nostream:"-DLBM3D_BASELINE -DLBM3D_ABLATE_STREAMING"; do
+  n=${v%%:*}; fl=${v#*:}
+  cmake -S . -B build_$n -DCMAKE_BUILD_TYPE=Release -DCMAKE_CUDA_ARCHITECTURES=90 \
+        -DCMAKE_CXX_FLAGS="$fl" -DCMAKE_CUDA_FLAGS="$fl" && cmake --build build_$n -j
+done
+cd miyabi && qsub final_g.sh
+```
+
+两项优化（默认开启，结果与优化前逐字节相同）：
+
+1. 19 个邻居偏移量在 `setOffsets()` 里算一次存进 `Params`，不再每个格点、每个方向重算（CPU 和 GPU 都受益）。
+2. CPU 时间循环在开始前标记出内部格点（x = 1 … nx−2）全是流体的行，这些行的内部走 `updateBulk()`，
+   没有逐格点的类型判断和边界分支；行两端靠墙的格点和碰到障碍物的行仍走通用的 `updateCell()`。
+
+节点 mg0034，128³ 方腔，300 步，3 次取中位数：
+
+| | 72 线程 | 1 线程 | GPU |
+|---|---|---|---|
+| 优化前（MLUPS） | 899 | 15.4 | 6079 |
+| 优化后（MLUPS） | 1059 | 16.0 | 6083 |
+| 提升 | +17.8% | +3.9% | 不变 |
+
+消融（72 线程）：完整 0.702 s，去掉碰撞 0.480 s，去掉迁移 0.652 s，即碰撞占 31.6%、
+迁移占 7.1%，其余（求矩、写回 19 个值、循环）占 61.3%。Grace 的内存带宽很高，
+所以取 19 个输入很便宜；GPU 上碰撞几乎不花时间（约 1%）。
+
+注意：Grace CPU 的速度在不同节点之间相差可达 30%（同样的 128³、72 线程测试，mg0047 上 1198 MLUPS，mg0017 / mg0034 上约 900），
+GPU 相差约 3%。上面 Miyabi-G 一节较早的数据来自 mg0047 等其他节点，要比较请用同一个作业里的数字。
+
 ## 尚未验证 / 局限
 
 - 三维方腔和圆球绕流没有和文献的三维基准数据定量对比。
